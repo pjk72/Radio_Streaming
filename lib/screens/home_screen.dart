@@ -50,28 +50,6 @@ class _HomeScreenState extends State<HomeScreen> {
     return Scaffold(
       key: _scaffoldKey,
       backgroundColor: Theme.of(context).scaffoldBackgroundColor,
-      /*       floatingActionButton: kDebugMode
-          ? Padding(
-              // Keep the debug button above the floating player bar.
-              padding: const EdgeInsets.only(bottom: 84),
-              child: FloatingActionButton(
-                heroTag: 'adInspectorButton',
-                tooltip: 'Apri Ad Inspector',
-                backgroundColor: Colors.deepPurple,
-                foregroundColor: Colors.white,
-                onPressed: () {
-                  MobileAds.instance.openAdInspector((error) {
-                    if (error != null) {
-                      debugPrint('Ad Inspector error: ${error.message}');
-                    } else {
-                      debugPrint('Ad Inspector chiuso');
-                    }
-                  });
-                },
-                child: const Icon(Icons.bug_report),
-              ),
-            )
-          : null, */
       body: Stack(
         children: [
           Column(

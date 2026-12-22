@@ -754,6 +754,8 @@ final Map<String, String> en = {
   // Statistics
   'statistics': 'Statistics',
   'statistics_desc': 'View your listening history and trends',
+  'ads_test': 'Ads Test',
+  'ads_test_desc': 'Test Banner, Interstitial and Native (Test & Production)',
   'no_data': 'No data',
   'no_valid_year': 'No valid year',
   'no_listens_period': 'No listens in this period',

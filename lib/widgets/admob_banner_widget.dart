@@ -21,9 +21,12 @@ class _AdMobBannerWidgetState extends State<AdMobBannerWidget>
     with WidgetsBindingObserver {
   BannerAd? _bannerAd;
   BannerAd? _loadingAd;
+  AnchoredAdaptiveBannerAdSize? _adaptiveSize;
   Timer? _retryTimer;
   bool _isLoaded = false;
   int _failureStreak = 0;
+  int? _currentWidth;
+  Orientation? _currentOrientation;
 
   bool get _isSupported => !kIsWeb && Platform.isAndroid;
 
@@ -36,7 +39,20 @@ class _AdMobBannerWidgetState extends State<AdMobBannerWidget>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    if (_isSupported) {
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (!_isSupported) return;
+
+    final mediaQuery = MediaQuery.of(context);
+    final width = mediaQuery.size.width.truncate();
+    final orientation = mediaQuery.orientation;
+
+    if (_currentWidth != width || _currentOrientation != orientation) {
+      _currentWidth = width;
+      _currentOrientation = orientation;
       _loadAd();
     }
   }
@@ -54,15 +70,28 @@ class _AdMobBannerWidgetState extends State<AdMobBannerWidget>
     }
   }
 
-  void _loadAd() {
+  Future<void> _loadAd() async {
     if (!_isSupported || _loadingAd != null) return;
 
     _retryTimer?.cancel();
     _retryTimer = null;
 
+    final width = _currentWidth ?? MediaQuery.of(context).size.width.truncate();
+    if (width <= 0) return;
+
+    final AnchoredAdaptiveBannerAdSize? adaptiveSize =
+        await AdSize.getCurrentOrientationAnchoredAdaptiveBannerAdSize(width);
+
+    if (!mounted) return;
+
+    final AdSize size = adaptiveSize ?? AdSize.banner;
+    setState(() {
+      _adaptiveSize = adaptiveSize;
+    });
+
     final ad = BannerAd(
       adUnitId: _adUnitId,
-      size: AdSize.banner,
+      size: size,
       request: const AdRequest(),
       listener: BannerAdListener(
         onAdLoaded: (loadedAd) {
@@ -165,9 +194,13 @@ class _AdMobBannerWidgetState extends State<AdMobBannerWidget>
   Widget build(BuildContext context) {
     if (!_isSupported) return const SizedBox.shrink();
 
+    final slotHeight = _bannerAd?.size.height.toDouble() ??
+        _adaptiveSize?.height.toDouble() ??
+        50.0;
+
     if (!_isLoaded || _bannerAd == null) {
       return Container(
-        height: 50,
+        height: slotHeight,
         width: double.infinity,
         decoration: BoxDecoration(
           color: Colors.black.withValues(alpha: 0.05),

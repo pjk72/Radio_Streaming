@@ -14,6 +14,7 @@ import 'api_debug_screen.dart';
 import 'debug_log_screen.dart';
 import 'local_library_screen.dart';
 import 'statistics_screen.dart';
+import 'ads_test_screen.dart';
 import 'export_mp3_screen.dart';
 import '../services/entitlement_service.dart';
 import '../providers/language_provider.dart';
@@ -225,6 +226,22 @@ class _SettingsScreenState extends State<SettingsScreen> {
                             context,
                             MaterialPageRoute(
                               builder: (_) => const StatisticsScreen(),
+                            ),
+                          );
+                        },
+                      ),
+
+                    if (entitlements.isFeatureEnabled('ads_test'))
+                      _buildSettingsTile(
+                        context,
+                        icon: Icons.ads_click_rounded,
+                        title: langProvider.translate('ads_test'),
+                        subtitle: langProvider.translate('ads_test_desc'),
+                        onTap: () {
+                          Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                              builder: (_) => const AdsTestScreen(),
                             ),
                           );
                         },

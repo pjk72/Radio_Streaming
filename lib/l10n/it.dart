@@ -785,6 +785,8 @@ final Map<String, String> it = {
   // Statistics
   'statistics': 'Statistiche',
   'statistics_desc': 'Visualizza la tua cronologia e le tendenze di ascolto',
+  'ads_test': 'Test Annunci (Ads)',
+  'ads_test_desc': 'Testa Banner, Interstitial e Native (Test e Produzione)',
   'no_data': 'Nessun dato',
   'no_valid_year': 'Nessun anno valido',
   'no_listens_period': 'Nessun ascolto in questo periodo',

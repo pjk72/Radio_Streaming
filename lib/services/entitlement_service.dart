@@ -271,6 +271,7 @@ class EntitlementService extends ChangeNotifier {
     if (featureKey == 'app_open_ad' ||
         featureKey == 'interstitial_ad' ||
         featureKey == 'statistics_page' ||
+        featureKey == 'ads_test' ||
         featureKey == 'export_mp3') {
       return _getPrioritizedValue(featureKey) != 0;
     }
@@ -357,6 +358,7 @@ class EntitlementService extends ChangeNotifier {
     if (featureKey == 'app_open_ad' ||
         featureKey == 'interstitial_ad' ||
         featureKey == 'statistics_page' ||
+        featureKey == 'ads_test' ||
         featureKey == 'export_mp3') {
       return _getPrioritizedValue(featureKey);
     }
