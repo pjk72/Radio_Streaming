@@ -58,6 +58,7 @@ class _ArtistDetailsScreenState extends State<ArtistDetailsScreen> {
   late Future<List<_SimilarArtist>> _similarArtistsFuture;
   late Future<List<_TopTrack>> _topTracksFuture;
   Future<_WikiArtistMatch?>? _wikiArtistMatchFuture;
+  Future<int?>? _deezerArtistIdFuture;
   String? _fetchedArtistImage;
   String? _pickedArtistImage;
   String? _cachedArtistImage;
@@ -149,47 +150,138 @@ class _ArtistDetailsScreenState extends State<ArtistDetailsScreen> {
     return decoded.replaceAll('\u00A0', ' ');
   }
 
-  Future<List<Map<String, dynamic>>> _fetchDiscography() async {
+  Future<int?> _resolveDeezerArtistId() {
+    return _deezerArtistIdFuture ??= _doResolveDeezerArtistId();
+  }
+
+  Future<int?> _doResolveDeezerArtistId() async {
     try {
       final uri = Uri.parse(
-        "https://ws.audioscrobbler.com/2.0/"
-        "?method=artist.gettopalbums"
-        "&artist=${Uri.encodeComponent(widget.artistName)}"
-        "&api_key=${RadioProvider.lastFmApiKey}"
-        "&format=json&limit=20&autocorrect=1",
+        "https://api.deezer.com/search/artist"
+        "?q=${Uri.encodeComponent(widget.artistName)}&limit=10",
+      );
+      final response = await http.get(uri).timeout(const Duration(seconds: 8));
+      if (response.statusCode != 200) return null;
+
+      final data = jsonDecode(response.body);
+      if (data is! Map || data['error'] != null) return null;
+      final artists = (data['data'] as List? ?? const [])
+          .whereType<Map>()
+          .where((m) => m['id'] is int)
+          .toList();
+      if (artists.isEmpty) return null;
+
+      final targetLower = widget.artistName.trim().toLowerCase();
+      final targetNorm = _normalizeAlbum(widget.artistName);
+
+      int fansOf(Map m) => int.tryParse(m['nb_fan']?.toString() ?? '') ?? 0;
+
+      // Prefer exact (case-insensitive) match, then normalized match, choosing
+      // the most popular artist on ties; otherwise use Deezer's top result.
+      final exactMatches = artists
+          .where(
+            (m) => (m['name']?.toString().trim().toLowerCase() ?? '') == targetLower,
+          )
+          .toList();
+      if (exactMatches.isNotEmpty) {
+        exactMatches.sort((a, b) => fansOf(b).compareTo(fansOf(a)));
+        return exactMatches.first['id'] as int;
+      }
+
+      if (targetNorm.isNotEmpty) {
+        final normMatches = artists
+            .where((m) => _normalizeAlbum(m['name']?.toString() ?? '') == targetNorm)
+            .toList();
+        if (normMatches.isNotEmpty) {
+          normMatches.sort((a, b) => fansOf(b).compareTo(fansOf(a)));
+          return normMatches.first['id'] as int;
+        }
+      }
+
+      return artists.first['id'] as int;
+    } catch (e) {
+      developer.log("Error resolving Deezer artist ID: $e");
+      return null;
+    }
+  }
+
+  static bool _isValidDeezerImage(String url) {
+    if (url.isEmpty) return false;
+    return !url.contains('/artist//') && !url.contains('/cover//');
+  }
+
+  Future<List<Map<String, dynamic>>> _fetchDiscography() async {
+    try {
+      // Last.fm read methods now require a Pro API key (error 33), so fetch
+      // the artist's discography directly from Deezer (no API key required).
+      final artistId = await _resolveDeezerArtistId();
+      if (artistId == null) return [];
+
+      final uri = Uri.parse(
+        "https://api.deezer.com/artist/$artistId/albums?limit=100",
       );
       final response = await http.get(uri).timeout(const Duration(seconds: 8));
       if (response.statusCode != 200) return [];
 
       final data = jsonDecode(response.body);
-      if (data['error'] != null) return [];
-      final albums = data['topalbums']?['album'] as List? ?? [];
+      if (data is! Map || data['error'] != null) return [];
+      final rawAlbums = (data['data'] as List? ?? const [])
+          .whereType<Map>()
+          .toList();
+      if (rawAlbums.isEmpty) return [];
+
+      // Prefer full albums; fall back to all releases (EPs/singles) only when
+      // the artist has no full album entries.
+      final fullAlbums = rawAlbums
+          .where((m) => (m['record_type']?.toString().toLowerCase() ?? '') == 'album')
+          .toList();
+      final source = fullAlbums.isNotEmpty ? fullAlbums : rawAlbums;
+
+      // Sort by Deezer fan count descending before deduplicating so the most
+      // popular edition wins when duplicate titles exist.
+      int fansOf(Map m) => int.tryParse(m['fans']?.toString() ?? '') ?? 0;
+      source.sort((a, b) => fansOf(b).compareTo(fansOf(a)));
 
       final results = <Map<String, dynamic>>[];
       final seen = <String>{};
-      for (final entry in albums) {
-        final map = entry as Map?;
-        if (map == null) continue;
-        final name = (map['name'] as String? ?? '').trim();
+      for (final map in source) {
+        final name = (map['title'] as String? ?? '').trim();
         if (name.isEmpty) continue;
-        final imageUrl = _pickAlbumImage(map['image'] as List?);
-        final playcount = int.tryParse(map['playcount']?.toString() ?? '') ?? 0;
         final lowerName = name.toLowerCase();
         if (!seen.add(lowerName)) continue;
+
+        final coverBig = (map['cover_big'] as String? ?? '').trim();
+        final coverMedium = (map['cover_medium'] as String? ?? '').trim();
+        final coverDefault = (map['cover'] as String? ?? '').trim();
+        final imageUrl = _isValidDeezerImage(coverBig)
+            ? coverBig
+            : _isValidDeezerImage(coverMedium)
+                ? coverMedium
+                : _isValidDeezerImage(coverDefault)
+                    ? coverDefault
+                    : '';
+
+        final releaseDate = (map['release_date'] as String? ?? '').trim();
+        final year = releaseDate.length >= 4 ? releaseDate.substring(0, 4) : '';
+
         results.add({
           'name': name,
-          'playcount': playcount,
-          'imageUrl': imageUrl ?? '',
+          'playcount': fansOf(map),
+          'imageUrl': imageUrl,
+          if (year.isNotEmpty) 'year': year,
         });
       }
 
-      results.sort(
-        (a, b) => (b['playcount'] as int).compareTo(a['playcount'] as int),
-      );
       _warmAlbumImages(results);
 
-      // Enrich top albums with release year
-      await _enrichAlbumsWithYears(results.take(6).toList());
+      // Enrich only top albums that are still missing a release year.
+      final missingYear = results
+          .take(6)
+          .where((a) => (a['year']?.toString() ?? '').isEmpty)
+          .toList();
+      if (missingYear.isNotEmpty) {
+        await _enrichAlbumsWithYears(missingYear);
+      }
 
       return results;
     } catch (e) {
@@ -299,17 +391,6 @@ class _ArtistDetailsScreenState extends State<ArtistDetailsScreen> {
         onError: (_, _) {},
       );
     }
-  }
-
-  // Pick the largest image URL from Last.fm's [ {size, #text} ] array.
-  static String? _pickAlbumImage(List? images) {
-    if (images == null) return null;
-    for (final img in images.reversed) {
-      final map = img as Map?;
-      final url = map?['#text'] as String? ?? '';
-      if (url.isNotEmpty) return url;
-    }
-    return null;
   }
 
   // ─── Wikipedia artist resolution ────────────────────────────────────────
@@ -863,41 +944,54 @@ class _ArtistDetailsScreenState extends State<ArtistDetailsScreen> {
   }
 
   Future<List<_SimilarArtist>> _fetchSimilarArtists() async {
-    // Last.fm returns the correct "similar" ARTIST NAMES, but its image URLs
-    // currently resolve to a generic placeholder for almost every artist.
-    // So we resolve each name through fetchArtistImage (Last.fm -> Deezer ->
-    // TheAudioDB) which returns real profile photos.
+    // Last.fm read methods now require a Pro API key (error 33), so fetch
+    // similar artists and their photos directly from Deezer.
     try {
+      final artistId = await _resolveDeezerArtistId();
+      if (artistId == null) return [];
+
       final uri = Uri.parse(
-        "https://ws.audioscrobbler.com/2.0/"
-        "?method=artist.getsimilar"
-        "&artist=${Uri.encodeComponent(widget.artistName)}"
-        "&api_key=${RadioProvider.lastFmApiKey}"
-        "&format=json&limit=50&autocorrect=1",
+        "https://api.deezer.com/artist/$artistId/related?limit=25",
       );
       final response = await http.get(uri).timeout(const Duration(seconds: 8));
       if (response.statusCode != 200) return [];
 
       final data = jsonDecode(response.body);
-      if (data['error'] != null) return [];
-      final artists = data['similarartists']?['artist'] as List? ?? [];
+      if (data is! Map || data['error'] != null) return [];
+      final artists = (data['data'] as List? ?? const []).whereType<Map>();
 
-      final selfName = widget.artistName.toLowerCase();
-      final names = <String>[];
-      for (final entry in artists) {
-        final map = entry as Map?;
-        final name = (map?['name'] as String? ?? '').trim();
-        if (name.isEmpty || name.toLowerCase() == selfName) continue;
-        names.add(name);
+      final selfName = widget.artistName.trim().toLowerCase();
+      final seen = <String>{};
+      final candidates = <_SimilarArtist>[];
+      for (final map in artists) {
+        final name = (map['name'] as String? ?? '').trim();
+        final lower = name.toLowerCase();
+        if (name.isEmpty || lower == selfName || !seen.add(lower)) continue;
+
+        final picMedium = (map['picture_medium'] as String? ?? '').trim();
+        final picBig = (map['picture_big'] as String? ?? '').trim();
+        final picDefault = (map['picture'] as String? ?? '').trim();
+        final imageUrl = _isValidDeezerImage(picMedium)
+            ? picMedium
+            : _isValidDeezerImage(picBig)
+                ? picBig
+                : _isValidDeezerImage(picDefault)
+                    ? picDefault
+                    : '';
+        candidates.add(_SimilarArtist(name: name, imageUrl: imageUrl));
       }
-      if (names.isEmpty) return [];
+      if (candidates.isEmpty) return [];
 
+      // Only hit the image resolver for entries missing a valid Deezer photo.
+      final needsImage = candidates.any((a) => a.imageUrl.isEmpty);
+      if (!needsImage) return candidates;
       if (!mounted) return [];
       final provider = Provider.of<RadioProvider>(context, listen: false);
       final resolved = await Future.wait(
-        names.map((name) async {
-          final imageUrl = await provider.fetchArtistImage(name);
-          return _SimilarArtist(name: name, imageUrl: imageUrl ?? '');
+        candidates.map((artist) async {
+          if (artist.imageUrl.isNotEmpty) return artist;
+          final fetched = await provider.fetchArtistImage(artist.name);
+          return _SimilarArtist(name: artist.name, imageUrl: fetched ?? '');
         }),
         eagerError: false,
       );
@@ -911,33 +1005,32 @@ class _ArtistDetailsScreenState extends State<ArtistDetailsScreen> {
 
   Future<List<_TopTrack>> _fetchTopTracks() async {
     try {
+      // Last.fm read methods now require a Pro API key (error 33), so fetch
+      // top tracks directly from Deezer (already ordered by popularity).
+      final artistId = await _resolveDeezerArtistId();
+      if (artistId == null) return [];
+
       final uri = Uri.parse(
-        "https://ws.audioscrobbler.com/2.0/"
-        "?method=artist.gettoptracks"
-        "&artist=${Uri.encodeComponent(widget.artistName)}"
-        "&api_key=${RadioProvider.lastFmApiKey}"
-        "&format=json&limit=50&autocorrect=1",
+        "https://api.deezer.com/artist/$artistId/top?limit=20",
       );
       final response = await http.get(uri).timeout(const Duration(seconds: 8));
       if (response.statusCode != 200) return [];
 
       final data = jsonDecode(response.body);
-      if (data['error'] != null) return [];
-      final tracks = data['toptracks']?['track'] as List? ?? [];
+      if (data is! Map || data['error'] != null) return [];
+      final tracks = (data['data'] as List? ?? const []).whereType<Map>();
 
       final results = <_TopTrack>[];
-      for (final entry in tracks) {
-        final map = entry as Map?;
-        if (map == null) continue;
-        final name = (map['name'] as String? ?? '').trim();
+      for (final map in tracks) {
+        final name = (map['title'] as String? ?? '').trim();
         if (name.isEmpty) continue;
-        final playCount = int.tryParse(map['playcount']?.toString() ?? '') ?? 0;
         final albumName = (map['album'] as Map?)?['title'] as String?;
+        // Deezer's `rank` is a popularity score, not a play count; keep
+        // playCount at 0 so the UI shows the album name instead of fake plays.
         results.add(
-          _TopTrack(name: name, playCount: playCount, albumName: albumName),
+          _TopTrack(name: name, playCount: 0, albumName: albumName),
         );
       }
-      results.sort((a, b) => b.playCount.compareTo(a.playCount));
       return results.take(20).toList();
     } catch (e) {
       developer.log("Error fetching top tracks: $e");
@@ -1387,7 +1480,7 @@ class _ArtistDetailsScreenState extends State<ArtistDetailsScreen> {
                                       ),
                                       const SizedBox(height: 8),
 
-                                      // 3. Similar Artists (Last.fm, clickable)
+                                      // 3. Similar Artists (Deezer, clickable)
                                       _SimilarArtistsSection(
                                         similarFuture: _similarArtistsFuture,
                                         onSelected: (artist) {
@@ -1406,7 +1499,7 @@ class _ArtistDetailsScreenState extends State<ArtistDetailsScreen> {
                                       ),
                                       const SizedBox(height: 24),
 
-                                      // 4. Top Tracks (Last.fm, playable)
+                                      // 4. Top Tracks (Deezer, playable)
                                       _TopTracksSection(
                                         topTracksFuture: _topTracksFuture,
                                         artistName: widget.artistName,
@@ -1949,8 +2042,8 @@ class _TopTracksSectionState extends State<_TopTracksSection> {
                       itemCount: tracks.length,
                       itemBuilder: (context, i) {
                         final track = tracks[i];
-                        final playCountStr =
-                            Provider.of<LanguageProvider>(
+                        final playCountStr = track.playCount > 0
+                            ? Provider.of<LanguageProvider>(
                                   context,
                                   listen: false,
                                 )
@@ -1958,7 +2051,8 @@ class _TopTracksSectionState extends State<_TopTracksSection> {
                                 .replaceAll(
                                   '{0}',
                                   _formatPlayCount(track.playCount),
-                                );
+                                )
+                            : (track.albumName ?? '').trim();
 
                         return _TopTrackTile(
                           track: track,
@@ -2083,16 +2177,18 @@ class _TopTrackTile extends StatelessWidget {
                               fontSize: 14,
                             ),
                           ),
-                          const SizedBox(height: 2),
-                          Text(
-                            playCountStr,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              color: Colors.white.withValues(alpha: 0.45),
-                              fontSize: 12,
+                          if (playCountStr.isNotEmpty) ...[
+                            const SizedBox(height: 2),
+                            Text(
+                              playCountStr,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                color: Colors.white.withValues(alpha: 0.45),
+                                fontSize: 12,
+                              ),
                             ),
-                          ),
+                          ],
                         ],
                       ),
                     ),
